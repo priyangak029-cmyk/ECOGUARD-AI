@@ -1,0 +1,152 @@
+import os, sqlite3, math
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from flask import Flask, g, jsonify, request, render_template
+from dotenv import load_dotenv
+
+load_dotenv()
+ROOT=Path(__file__).resolve().parent
+DB=os.getenv("DATABASE_PATH",str(ROOT/"instance"/"ecoguard.db"))
+Path(DB).parent.mkdir(parents=True,exist_ok=True)
+app=Flask(__name__)
+app.config.update(SECRET_KEY=os.getenv("SECRET_KEY","change-this-secret"),MAX_CONTENT_LENGTH=1_000_000)
+PAGES=("home","dashboard","air","heat","water","risk","map","reports","about")
+
+def conn():
+    if "db" not in g:
+        g.db=sqlite3.connect(DB); g.db.row_factory=sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys=ON")
+    return g.db
+
+@app.teardown_appcontext
+def close_db(exc=None):
+    db=g.pop("db",None)
+    if db: db.close()
+
+def category_aqi(v):
+    if v is None:return "Unknown"
+    return "Good" if v<=50 else "Moderate" if v<=100 else "Unhealthy for sensitive groups" if v<=150 else "Unhealthy" if v<=200 else "Very unhealthy" if v<=300 else "Hazardous"
+
+def init_db():
+    db=sqlite3.connect(DB); db.execute("PRAGMA foreign_keys=ON")
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS locations(id INTEGER PRIMARY KEY,name TEXT NOT NULL,lat REAL,lon REAL,description TEXT DEFAULT '');
+    CREATE TABLE IF NOT EXISTS readings(id INTEGER PRIMARY KEY,location_id INTEGER NOT NULL,source TEXT NOT NULL,recorded_at TEXT NOT NULL,aqi REAL,temp REAL,humidity REAL,ph REAL,turbidity REAL,pm25 REAL,pm10 REAL,notes TEXT DEFAULT '',FOREIGN KEY(location_id) REFERENCES locations(id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,category TEXT NOT NULL,location TEXT NOT NULL,description TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Received',created_at TEXT NOT NULL);
+    """)
+    if db.execute("SELECT COUNT(*) FROM locations").fetchone()[0]==0:
+        locs=[("Adyar, Chennai",13.0067,80.2570),("Velachery, Chennai",12.9815,80.2180),("Tambaram, Chennai",12.9249,80.1000)]
+        db.executemany("INSERT INTO locations(name,lat,lon) VALUES(?,?,?)",locs)
+        now=datetime.now(timezone.utc)
+        for i,(aqi,temp,hum,ph,turb,pm25,pm10) in enumerate([(82,33.2,62,7.1,2.4,24,48),(116,36.8,54,6.8,3.1,38,72),(67,34.1,59,7.4,1.8,19,41)],1):
+            for h in range(6,0,-1):
+                db.execute("INSERT INTO readings(location_id,source,recorded_at,aqi,temp,humidity,ph,turbidity,pm25,pm10,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(i,"demo",(now-timedelta(hours=h*4)).isoformat(),aqi,temp,hum,ph,turb,pm25,pm10,"Illustrative demo data; not a live sensor reading"))
+    db.commit(); db.close()
+
+def risk(row):
+    parts=[]; why=[]
+    if row["aqi"] is not None: parts.append((min(100,row["aqi"]/300*100),.4)); why.append(f"AQI {row['aqi']:g} ({category_aqi(row['aqi'])}).")
+    if row["temp"] is not None: parts.append((min(100,max(0,(row["temp"]-20)/25*100)),.35)); why.append(f"Temperature {row['temp']:g}°C.")
+    if row["ph"] is not None and row["turbidity"] is not None:
+        w=(min(100,abs(row["ph"]-7)/2*100)+min(100,row["turbidity"]/10*100))/2
+        parts.append((w,.25)); why.append("pH and turbidity are limited indicators, not a drinking-water safety test.")
+    score=round(sum(v*w for v,w in parts)/sum(w for _,w in parts),1) if parts else 0
+    return {"score":score,"classification":"Low" if score<30 else "Moderate" if score<55 else "Elevated" if score<75 else "High","explanations":why,"method":"Transparent weighted screening heuristic: air 40%, heat 35%, water indicators 25% when available. Not machine learning, diagnosis or official alert."}
+
+@app.get("/")
+def home(): return render_template("page.html",page="home",page_title="Environmental intelligence for healthier communities")
+@app.get("/<page>")
+def pages(page):
+    if page not in PAGES:return "Not found",404
+    return render_template("page.html",page=page,page_title=page.title()+" | ECOGUARD AI")
+
+@app.get("/api/health")
+def health(): conn().execute("SELECT 1"); return jsonify(status="ok",database="connected")
+@app.get("/api/locations")
+def get_locations(): return jsonify([dict(r) for r in conn().execute("SELECT * FROM locations ORDER BY name")])
+
+@app.route("/api/readings",methods=["GET","POST"])
+def readings():
+    db=conn()
+    if request.method=="GET":
+        limit=min(500,max(1,request.args.get("limit",100,type=int)))
+        rows=db.execute("SELECT r.*,l.name location_name,l.lat,l.lon FROM readings r JOIN locations l ON l.id=r.location_id ORDER BY recorded_at DESC,id DESC LIMIT ?",(limit,)).fetchall()
+        return jsonify([dict(r) for r in rows])
+    d=request.get_json(silent=True) or {}
+    try:
+        loc=int(d.get("location_id")); source=d.get("source","measured")
+        if source not in ("demo","measured","community"): raise ValueError("Choose demo, measured or community as the source.")
+        if not db.execute("SELECT id FROM locations WHERE id=?",(loc,)).fetchone():return jsonify(error="Location not found."),404
+        fields=("aqi","temp","humidity","ph","turbidity","pm25","pm10")
+        vals={k:(None if d.get(k) in (None,"") else float(d[k])) for k in fields}
+        if all(v is None for v in vals.values()):raise ValueError("Enter at least one environmental measurement.")
+        limits={"aqi":500,"temp":80,"humidity":100,"ph":14,"turbidity":10000,"pm25":2000,"pm10":5000}
+        for k,v in vals.items():
+            if v is not None and (not math.isfinite(v) or v<0 or v>limits[k] or (k=="ph" and v==0)):raise ValueError(f"Invalid value for {k}.")
+        stamp=d.get("recorded_at") or datetime.now(timezone.utc).isoformat()
+        datetime.fromisoformat(stamp.replace("Z","+00:00"))
+    except (ValueError,TypeError) as e:return jsonify(error=str(e)),400
+    cur=db.execute("INSERT INTO readings(location_id,source,recorded_at,aqi,temp,humidity,ph,turbidity,pm25,pm10,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(loc,source,stamp,*[vals[k] for k in fields],str(d.get("notes",""))[:500]))
+    db.commit();return jsonify(id=cur.lastrowid,message="Reading saved"),201
+
+@app.route("/api/readings/<int:rid>",methods=["GET","PUT","DELETE"])
+def reading_item(rid):
+    db=conn(); row=db.execute("SELECT * FROM readings WHERE id=?",(rid,)).fetchone()
+    if request.method=="GET":return (jsonify(dict(row)),200) if row else (jsonify(error="Not found"),404)
+    if not row:return jsonify(error="Not found"),404
+    if request.method=="DELETE":db.execute("DELETE FROM readings WHERE id=?",(rid,));db.commit();return jsonify(message="Deleted")
+    d=request.get_json(silent=True) or {}; allowed=("aqi","temp","humidity","ph","turbidity","pm25","pm10","notes")
+    updates={k:d[k] for k in allowed if k in d}
+    if not updates:return jsonify(error="No editable fields supplied"),400
+    for k in set(updates)&set(allowed[:-1]):
+        try:
+            v=float(updates[k]); limit={"aqi":500,"temp":80,"humidity":100,"ph":14,"turbidity":10000,"pm25":2000,"pm10":5000}[k]
+            if not math.isfinite(v) or v<0 or v>limit:raise ValueError()
+            updates[k]=v
+        except (ValueError,TypeError):return jsonify(error=f"Invalid {k}"),400
+    updates["notes"]=str(updates["notes"])[:500] if "notes" in updates else row["notes"]
+    db.execute("UPDATE readings SET "+",".join(k+"=?" for k in updates)+" WHERE id=?",(*updates.values(),rid));db.commit()
+    return jsonify(message="Updated")
+
+@app.get("/api/dashboard")
+def dashboard():
+    db=conn();latest=db.execute("SELECT r.*,l.name location_name FROM readings r JOIN locations l ON l.id=r.location_id ORDER BY recorded_at DESC,id DESC LIMIT 1").fetchone()
+    if not latest:return jsonify(error="No readings available"),404
+    return jsonify(latest=dict(latest),risk=risk(latest),history=[dict(x) for x in db.execute("SELECT * FROM readings WHERE location_id=? ORDER BY recorded_at DESC LIMIT 24",(latest["location_id"],))][::-1],reading_count=db.execute("SELECT COUNT(*) FROM readings").fetchone()[0],report_count=db.execute("SELECT COUNT(*) FROM reports").fetchone()[0])
+
+@app.get("/api/analysis/<kind>")
+def analysis(kind):
+    if kind not in ("air","heat","water","risk"):return jsonify(error="Unknown analysis"),404
+    row=conn().execute("SELECT * FROM readings ORDER BY recorded_at DESC,id DESC LIMIT 1").fetchone()
+    if not row:return jsonify(error="No readings available"),404
+    d=dict(row)
+    if kind=="air":return jsonify(value=d["aqi"],category=category_aqi(d["aqi"]),pm25=d["pm25"],pm10=d["pm10"],source=d["source"],explanation="AQI is a screening communication indicator. Follow local public-health guidance.")
+    if kind=="heat":
+        idx=d["temp"]+(d["humidity"] or 0)*.05 if d["temp"] is not None else None
+        return jsonify(temperature_c=d["temp"],humidity=d["humidity"],heat_index_estimate=round(idx,1) if idx is not None else None,category="Caution" if idx and idx<32 else "High",source=d["source"],explanation="Simplified indicator, not an official heat-index calculation.")
+    if kind=="water":return jsonify(ph=d["ph"],turbidity_ntu=d["turbidity"],source=d["source"],explanation="pH and turbidity alone cannot establish whether water is safe to drink; laboratory testing is required.")
+    return jsonify(risk(row))
+
+@app.route("/api/reports",methods=["GET","POST"])
+def reports():
+    db=conn()
+    if request.method=="GET":return jsonify([dict(r) for r in db.execute("SELECT * FROM reports ORDER BY created_at DESC")])
+    d=request.get_json(silent=True) or {};cat=str(d.get("category","")).strip();loc=str(d.get("location","")).strip();desc=str(d.get("description","")).strip()
+    if cat not in ("Air pollution","Water concern","Excessive heat","Waste / dumping","Other"):return jsonify(error="Choose a valid category"),400
+    if not loc or len(loc)>120:return jsonify(error="Enter a location (max 120 characters)"),400
+    if not 10<=len(desc)<=1500:return jsonify(error="Description must be 10–1500 characters"),400
+    now=datetime.now(timezone.utc).isoformat();cur=db.execute("INSERT INTO reports(category,location,description,created_at) VALUES(?,?,?,?)",(cat,loc,desc,now));db.commit()
+    return jsonify(dict(db.execute("SELECT * FROM reports WHERE id=?",(cur.lastrowid,)).fetchone())),201
+@app.route("/api/reports/<int:rid>",methods=["PATCH","DELETE"])
+def report_item(rid):
+    db=conn()
+    if request.method=="DELETE":cur=db.execute("DELETE FROM reports WHERE id=?",(rid,));db.commit();return (jsonify(message="Deleted"),200) if cur.rowcount else (jsonify(error="Not found"),404)
+    status=(request.get_json(silent=True) or {}).get("status")
+    if status not in ("Received","Under review","Resolved"):return jsonify(error="Invalid status"),400
+    cur=db.execute("UPDATE reports SET status=? WHERE id=?",(status,rid));db.commit()
+    return (jsonify(message="Updated"),200) if cur.rowcount else (jsonify(error="Not found"),404)
+
+@app.errorhandler(404)
+def missing(e):return jsonify(error="Not found"),404
+init_db()
+if __name__=="__main__":app.run(host="0.0.0.0",port=int(os.getenv("PORT",5000)),debug=False)
