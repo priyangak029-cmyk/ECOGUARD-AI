@@ -1,0 +1,54 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+class EcoGuardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory()
+        os.environ["DATABASE_PATH"]=str(Path(cls.tmp.name)/"test.db")
+        import app as module
+        cls.app=module.app
+        cls.app.config["TESTING"]=True
+        cls.client=cls.app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_health_and_pages(self):
+        self.assertEqual(self.client.get("/api/health").status_code,200)
+        for page in ("","dashboard","air","heat","water","risk","map","reports","about"):
+            self.assertEqual(self.client.get("/"+page).status_code,200)
+
+    def test_dashboard_and_analysis(self):
+        self.assertEqual(self.client.get("/api/dashboard").status_code,200)
+        for kind in ("air","heat","water","risk"):
+            self.assertEqual(self.client.get("/api/analysis/"+kind).status_code,200)
+
+    def test_reading_crud_and_validation(self):
+        loc=self.client.get("/api/locations").get_json()[0]
+        bad=self.client.post("/api/readings",json={"location_id":loc["id"],"source":"measured"})
+        self.assertEqual(bad.status_code,400)
+        bad_time=self.client.post("/api/readings",json={"location_id":loc["id"],"source":"measured","aqi":60,"recorded_at":"not-a-date"})
+        self.assertEqual(bad_time.status_code,400)
+        created=self.client.post("/api/readings",json={"location_id":loc["id"],"source":"measured","aqi":55,"temp":31,"humidity":60})
+        self.assertEqual(created.status_code,201)
+        rid=created.get_json()["id"]
+        self.assertEqual(self.client.get(f"/api/readings/{rid}").status_code,200)
+        self.assertEqual(self.client.put(f"/api/readings/{rid}",json={"aqi":70}).status_code,200)
+        self.assertEqual(self.client.delete(f"/api/readings/{rid}").status_code,200)
+        self.assertEqual(self.client.get(f"/api/readings/{rid}").status_code,404)
+
+    def test_report_crud(self):
+        bad=self.client.post("/api/reports",json={"category":"Air pollution","location":"A","description":"short"})
+        self.assertEqual(bad.status_code,400)
+        created=self.client.post("/api/reports",json={"category":"Air pollution","location":"Adyar","description":"Smoke observed near the road junction."})
+        self.assertEqual(created.status_code,201)
+        rid=created.get_json()["id"]
+        self.assertEqual(self.client.patch(f"/api/reports/{rid}",json={"status":"Under review"}).status_code,200)
+        self.assertEqual(self.client.delete(f"/api/reports/{rid}").status_code,200)
+
+if __name__=="__main__":
+    unittest.main()
