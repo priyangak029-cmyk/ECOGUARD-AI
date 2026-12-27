@@ -14,7 +14,7 @@ A full-stack environmental-awareness prototype that brings air-quality, heat and
 - Environmental intelligence endpoint (`/api/insights`) showing per-location data coverage, missing indicators, source-label caveats and reading freshness.
 - India-wide CPCB station pollutant feed via the official data.gov.in API, with optional state and city filters and server-side API-key handling.
 - IMD district-warning integration for India-wide weather and heat warnings, with district filtering, caching and explicit errors when IMD access is unavailable.
-- India-wide CPCB surface-water dataset catalogue covering physical, chemical and biological parameters through the National Water Data Portal.
+- Interactive CPCB/NWDP water explorer with server-side CSV retrieval, station/location filtering and physical, chemical and biological parameter groups (Tamil Nadu 2021–2025 pilot).
 - Security headers, secure cookie defaults, production secret validation and automated tests.
 - Render Blueprint and GitHub Actions test workflow.
 
@@ -58,7 +58,7 @@ Public reading creation and community report submission remain open for the prot
 | GET | /api/india/heat-warnings | IMD district-wise warnings; optional `district` filter; IMD network access may require allow-listing |
 | GET | /api/analysis/{air,heat,water,risk} | Indicator analysis |
 
-Water dataset catalogues are linked on `/india-water`; CPCB/NWDP datasets are periodic manual records, not a live sensor API.
+| GET | /api/india/water-quality | CPCB/NWDP manual water records; `type=physical|chemical|biological`, optional `station` filter; Tamil Nadu 2021–2025 pilot | 
 | GET, POST | /api/reports | List/create reports |
 | PATCH, DELETE | /api/reports/{id} | Update/delete report (admin key required) |
 
@@ -80,7 +80,7 @@ curl -X DELETE http://127.0.0.1:5000/api/readings/1 \
 ```bash
 python -m unittest discover -s tests -v
 ```
-The tests cover page/API availability, reading/report validation, admin authorization, security headers, and the environmental insights endpoint. Browser interactions and external CDN/map availability still need a manual smoke test.
+The tests cover page/API availability, reading/report validation, admin authorization, security headers, environmental insights, mocked CPCB air/IMD warning responses, and mocked NWDP water CSV filtering. Browser interactions and external CDN/map availability still need a manual smoke test.
 
 ## Deploy on Render
 Connect the repository to Render and create a Blueprint from `render.yaml`. Confirm the service has a persistent disk and configure `APP_ENV=production`, a strong unique `SECRET_KEY`, and a strong private `ADMIN_API_KEY` in the Render environment settings. The blueprint starts Gunicorn; Flask's development server is only for local use. For multi-instance production workloads, migrate to managed PostgreSQL and add authentication, rate limiting, monitoring and moderation.
@@ -94,4 +94,4 @@ Connect the repository to Render and create a Blueprint from `render.yaml`. Conf
 - `render.yaml` — Render deployment blueprint
 
 ## 60-second hackathon pitch
-ECOGUARD AI is a community-focused environmental information platform. It organizes air, heat and basic water indicators in one accessible dashboard, shows trends on a map, and lets residents submit local observations. Its combined screening score is explainable and transparent about missing data. The prototype deliberately distinguishes illustrative records from measured data and avoids presenting a simple formula as machine learning. The current intelligence layer also reports how complete and recent each location’s stored data is, while clearly distinguishing demo, community-submitted and user-labelled measured records. These source labels are not independently verified. The current data-source integrations include CPCB air records, IMD district warnings when service access is available, and CPCB/NWDP water dataset discovery. A future stage is automated water-data ingestion and evaluation of an ML model on a suitable real dataset.
+ECOGUARD AI is a community-focused environmental information platform. It organizes air, heat and basic water indicators in one accessible dashboard, shows trends on a map, and lets residents submit local observations. Its combined screening score is explainable and transparent about missing data. The prototype deliberately distinguishes illustrative records from measured data and avoids presenting a simple formula as machine learning. The current intelligence layer also reports how complete and recent each location’s stored data is, while clearly distinguishing demo, community-submitted and user-labelled measured records. These source labels are not independently verified. The current data-source integrations include CPCB air records, IMD district warnings when service access is available, and server-side CPCB/NWDP water CSV retrieval for a Tamil Nadu 2021–2025 pilot. Broader state coverage requires mapping and validating each state's official resource. Evaluation of an ML model on a suitable real dataset remains future work.
