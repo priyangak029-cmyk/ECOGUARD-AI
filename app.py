@@ -145,6 +145,61 @@ def dashboard():
     if not latest:return jsonify(error="No readings available"),404
     return jsonify(latest=dict(latest),risk=risk(latest),history=[dict(x) for x in db.execute("SELECT * FROM readings WHERE location_id=? ORDER BY recorded_at DESC LIMIT 24",(latest["location_id"],))][::-1],reading_count=db.execute("SELECT COUNT(*) FROM readings").fetchone()[0],report_count=db.execute("SELECT COUNT(*) FROM reports").fetchone()[0])
 
+@app.get("/api/insights")
+def insights():
+    """Summarize data coverage and provenance without treating labels as verification."""
+    db=conn()
+    locations=db.execute("SELECT * FROM locations ORDER BY name").fetchall()
+    now=datetime.now(timezone.utc)
+    summaries=[]
+    for location in locations:
+        row=db.execute(
+            "SELECT * FROM readings WHERE location_id=? ORDER BY recorded_at DESC,id DESC LIMIT 1",
+            (location["id"],)
+        ).fetchone()
+        if not row:
+            summaries.append({
+                "location_id":location["id"],"location_name":location["name"],
+                "latest":None,"source_status":"No readings","data_completeness":0,
+                "available_indicators":[],"missing_indicators":["aqi","temp","humidity","ph","turbidity","pm25","pm10"],
+                "age_hours":None,"freshness":"No data","screening":None
+            })
+            continue
+        available=[key for key in ("aqi","temp","humidity","ph","turbidity","pm25","pm10") if row[key] is not None]
+        missing=[key for key in ("aqi","temp","humidity","ph","turbidity","pm25","pm10") if row[key] is None]
+        try:
+            recorded=datetime.fromisoformat(row["recorded_at"].replace("Z","+00:00"))
+            if recorded.tzinfo is None: recorded=recorded.replace(tzinfo=timezone.utc)
+            age_hours=round(max(0,(now-recorded.astimezone(timezone.utc)).total_seconds())/3600,1)
+            freshness="Recent" if age_hours<=24 else "Aging" if age_hours<=48 else "Stale"
+        except (ValueError,TypeError,AttributeError):
+            age_hours=None
+            freshness="Timestamp unavailable"
+        source_status={
+            "demo":"Illustrative demo data",
+            "community":"Community-submitted; unverified",
+            "measured":"Labelled measured; source not independently verified"
+        }.get(row["source"],"Unknown source")
+        summaries.append({
+            "location_id":location["id"],"location_name":location["name"],
+            "latest":{"id":row["id"],"recorded_at":row["recorded_at"],"source":row["source"]},
+            "source_status":source_status,"data_completeness":round(len(available)/7*100),
+            "available_indicators":available,"missing_indicators":missing,
+            "age_hours":age_hours,"freshness":freshness,"screening":risk(row)
+        })
+    return jsonify(
+        generated_at=now.isoformat(),
+        locations=summaries,
+        totals={
+            "locations":len(summaries),
+            "locations_with_readings":sum(1 for item in summaries if item["latest"]),
+            "demo_locations":sum(1 for item in summaries if item["latest"] and item["latest"]["source"]=="demo"),
+            "stale_locations":sum(1 for item in summaries if item["freshness"]=="Stale"),
+            "no_data_locations":sum(1 for item in summaries if item["latest"] is None)
+        },
+        note="Freshness is calculated from the stored timestamp. Source labels are user-supplied and are not independently verified. Screening scores are heuristic summaries, not official alerts."
+    )
+
 @app.get("/api/analysis/<kind>")
 def analysis(kind):
     if kind not in ("air","heat","water","risk"):return jsonify(error="Unknown analysis"),404
