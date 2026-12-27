@@ -4,7 +4,7 @@
 A full-stack environmental-awareness prototype that brings air-quality, heat and basic water indicators into one community-facing dashboard.
 
 ## What it does
-- Nine responsive pages: Home, Dashboard, Air, Heat, Water, Combined Risk, Map, Community Reports and About.
+- Ten responsive pages: Home, Dashboard, Air, Heat, Water, Combined Risk, Map, Community Reports and About.
 - Flask JSON API with input validation and SQLite persistence.
 - Environmental reading creation and history; admin-key-protected update/delete operations.
 - Community report submission; admin-key-protected status changes and deletion.
