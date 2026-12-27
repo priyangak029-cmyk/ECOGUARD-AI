@@ -2,6 +2,9 @@ import os, sqlite3, math, secrets, hmac
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from flask import Flask, g, jsonify, request, render_template
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -199,6 +202,67 @@ def insights():
         },
         note="Freshness is calculated from the stored timestamp. Source labels are user-supplied and are not independently verified. Screening scores are heuristic summaries, not official alerts."
     )
+
+
+# Official India-wide air-quality dataset published by CPCB through data.gov.in.
+# A free data.gov.in API key is required; never expose it to browser JavaScript.
+INDIA_AQI_RESOURCE="3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69"
+_india_aqi_cache={"key":None,"expires":0,"payload":None}
+
+@app.get("/api/india/air-quality")
+def india_air_quality():
+    api_key=os.getenv("DATA_GOV_IN_API_KEY","").strip()
+    if not api_key:
+        return jsonify(error="India-wide official air-quality feed is not configured yet. Add DATA_GOV_IN_API_KEY in the hosting environment."),503
+    state=request.args.get("state","").strip()
+    city=request.args.get("city","").strip()
+    if len(state)>80 or len(city)>80:
+        return jsonify(error="State and city filters must be 80 characters or fewer."),400
+    cache_key=(state.casefold(),city.casefold())
+    now=__import__("time").time()
+    if _india_aqi_cache["key"]==cache_key and _india_aqi_cache["expires"]>now:
+        return jsonify(_india_aqi_cache["payload"])
+    params={"api-key":api_key,"format":"json","limit":1000,"offset":0}
+    if state: params["filters[state]"]=state.replace(" ","_")
+    if city: params["filters[city]"]=city
+    url="https://api.data.gov.in/resource/"+INDIA_AQI_RESOURCE+"?"+urlencode(params)
+    try:
+        req=Request(url,headers={"User-Agent":"ECOGUARD-AI/1.0","Accept":"application/json"})
+        with urlopen(req,timeout=12) as response:
+            payload=__import__("json").loads(response.read().decode("utf-8"))
+        records=payload.get("records",[])
+        if not isinstance(records,list): raise ValueError("Unexpected records format")
+        normalized=[]
+        for item in records:
+            normalized.append({
+                "state":item.get("state"),
+                "city":item.get("city"),
+                "station":item.get("station"),
+                "last_update":item.get("last_update"),
+                "pollutant":item.get("pollutant_id"),
+                "minimum":item.get("pollutant_min"),
+                "maximum":item.get("pollutant_max"),
+                "average":item.get("pollutant_avg")
+            })
+        result={
+            "source":"Central Pollution Control Board via data.gov.in",
+            "source_url":"https://data.gov.in/catalog/real-time-air-quality-index",
+            "data_type":"Station-level pollutant measurements; pollutant averages are not the same as the official composite AQI.",
+            "filters":{"state":state or "All India","city":city or "All cities"},
+            "total":payload.get("total",len(normalized)),
+            "count":len(normalized),
+            "records":normalized,
+            "retrieved_at":datetime.now(timezone.utc).isoformat(),
+            "note":"Availability and update times vary by monitoring station. Values are reproduced from the source and are not independently validated by ECOGUARD AI."
+        }
+        _india_aqi_cache.update({"key":cache_key,"expires":now+300,"payload":result})
+        return jsonify(result)
+    except HTTPError as exc:
+        return jsonify(error="The data.gov.in service rejected the request (HTTP "+str(exc.code)+"). Check the API key and request limits."),502
+    except (URLError,TimeoutError):
+        return jsonify(error="The official data service is temporarily unreachable. Please try again later."),502
+    except (ValueError,KeyError,TypeError):
+        return jsonify(error="The official data service returned an unexpected response."),502
 
 @app.get("/api/analysis/<kind>")
 def analysis(kind):
