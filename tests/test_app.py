@@ -20,7 +20,7 @@ class EcoGuardTests(unittest.TestCase):
 
     def test_health_and_pages(self):
         self.assertEqual(self.client.get("/api/health").status_code,200)
-        for page in ("","dashboard","air","heat","water","risk","map","reports","about"):
+        for page in ("","dashboard","india","air","heat","water","risk","map","reports","about"):
             self.assertEqual(self.client.get("/"+page).status_code,200)
 
     def test_dashboard_and_analysis(self):
