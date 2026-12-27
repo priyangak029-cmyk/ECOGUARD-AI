@@ -5,4 +5,22 @@ async function analysis(){const d=await api("/api/analysis/"+page);let val="",ca
 async function reports(){const data=await api("/api/reports"),box=$("#reports-container");box.innerHTML=data.length?data.map(r=>'<article class="report-item"><div class="report-meta"><span>#'+r.id+" · "+date(r.created_at)+'</span><span class="pill">'+esc(r.status)+'</span></div><h4>'+esc(r.category)+" — "+esc(r.location)+'</h4><p>'+esc(r.description)+'</p><p class="report-status-note">Status: '+esc(r.status)+'</p></article>').join(""):"No reports submitted yet.";}
 async function setupReports(){const f=$("#report-form");if(!f)return;await reports();$("#refresh-reports").onclick=reports;f.onsubmit=async e=>{e.preventDefault();const msg=$("#report-message");try{await api("/api/reports",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(f)))});msg.textContent="Report submitted.";f.reset();reports()}catch(err){msg.textContent=err.message}}}
 async function map(){const m=L.map("eco-map").setView([13.02,80.19],10);L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(m);const locs=await api("/api/locations"),rs=await api("/api/readings");$("#map-list").innerHTML="";locs.forEach(l=>{const latest=rs.find(r=>r.location_id===l.id);if(l.lat!=null&&l.lon!=null)L.marker([l.lat,l.lon]).addTo(m).bindPopup("<b>"+esc(l.name)+"</b><br>Illustrative demo location");const el=document.createElement("div");el.className="map-item";el.innerHTML="<b>"+esc(l.name)+"</b><span>Illustrative monitoring location</span>AQI "+(latest?fmt(latest.aqi):"—");$("#map-list").append(el)})}
-if(page==="dashboard"){dashboard().catch(e=>$("#data-notice").textContent=e.message);setupReading().catch(e=>$("#reading-message").textContent=e.message)}if(["air","heat","water","risk"].includes(page))analysis().catch(e=>$("#analysis-explanation").textContent=e.message);if(page==="reports")setupReports().catch(e=>$("#reports-container").textContent=e.message);if(page==="map"&&window.L)map().catch(e=>$("#map-list").textContent=e.message)})();
+
+async function indiaData(){
+ const f=$("#india-filter-form");if(!f)return;
+ const body=$("#india-readings-body"),msg=$("#india-message");
+ f.onsubmit=async e=>{
+  e.preventDefault();msg.textContent="Loading official India-wide data…";body.innerHTML='<tr><td colspan="6">Loading…</td></tr>';
+  const values=new FormData(f),params=new URLSearchParams();
+  const state=String(values.get("state")||"").trim(),city=String(values.get("city")||"").trim();
+  if(state)params.set("state",state);if(city)params.set("city",city);
+  try{
+   const d=await api("/api/india/air-quality?"+params.toString());
+   $("#india-count").textContent=d.count+" station-pollutant rows";
+   $("#india-source-note").textContent=d.source+" · "+d.data_type+" Retrieved "+date(d.retrieved_at)+". "+d.note;
+   body.innerHTML=d.records.length?d.records.map(r=>'<tr><td>'+esc((r.state||"").replace(/_/g," "))+'</td><td>'+esc(r.city||"—")+'</td><td>'+esc(r.station||"—")+'</td><td>'+esc(r.pollutant||"—")+'</td><td>'+esc(r.average||"—")+'</td><td>'+esc(r.last_update||"—")+'</td></tr>').join(""):'<tr><td colspan="6">No matching station readings were returned.</td></tr>';
+   msg.textContent="Loaded "+d.count+" rows. Source: CPCB / data.gov.in.";
+  }catch(err){$("#india-count").textContent="Unavailable";body.innerHTML='<tr><td colspan="6">'+esc(err.message)+'</td></tr>';msg.textContent=err.message}
+ };
+}
+if(page==="india")indiaData();if(page==="dashboard"){dashboard().catch(e=>$("#data-notice").textContent=e.message);setupReading().catch(e=>$("#reading-message").textContent=e.message)}if(["air","heat","water","risk"].includes(page))analysis().catch(e=>$("#analysis-explanation").textContent=e.message);if(page==="reports")setupReports().catch(e=>$("#reports-container").textContent=e.message);if(page==="map"&&window.L)map().catch(e=>$("#map-list").textContent=e.message)})();
