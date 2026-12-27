@@ -1,4 +1,4 @@
-import os, sqlite3, math
+import os, sqlite3, math, secrets, hmac
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from flask import Flask, g, jsonify, request, render_template
@@ -9,7 +9,35 @@ ROOT=Path(__file__).resolve().parent
 DB=os.getenv("DATABASE_PATH",str(ROOT/"instance"/"ecoguard.db"))
 Path(DB).parent.mkdir(parents=True,exist_ok=True)
 app=Flask(__name__)
-app.config.update(SECRET_KEY=os.getenv("SECRET_KEY","change-this-secret"),MAX_CONTENT_LENGTH=1_000_000)
+production=os.getenv("APP_ENV","development").lower()=="production"
+secret_key=os.getenv("SECRET_KEY")
+if production and not secret_key:
+    raise RuntimeError("SECRET_KEY must be configured in production.")
+app.config.update(
+    SECRET_KEY=secret_key or secrets.token_hex(32),
+    MAX_CONTENT_LENGTH=1_000_000,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=production,
+)
+
+def admin_authorized():
+    expected=os.getenv("ADMIN_API_KEY","")
+    supplied=request.headers.get("X-Admin-Key","")
+    return bool(expected and supplied and hmac.compare_digest(expected,supplied))
+
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options","nosniff")
+    response.headers.setdefault("X-Frame-Options","DENY")
+    response.headers.setdefault("Referrer-Policy","strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy","camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy",\
+        "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net https://unpkg.com; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; "
+        "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com; "
+        "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+    return response
 PAGES=("home","dashboard","air","heat","water","risk","map","reports","about")
 
 def conn():
@@ -50,8 +78,9 @@ def risk(row):
     if row["ph"] is not None and row["turbidity"] is not None:
         w=(min(100,abs(row["ph"]-7)/2*100)+min(100,row["turbidity"]/10*100))/2
         parts.append((w,.25)); why.append("pH and turbidity are limited indicators, not a drinking-water safety test.")
-    score=round(sum(v*w for v,w in parts)/sum(w for _,w in parts),1) if parts else 0
-    return {"score":score,"classification":"Low" if score<30 else "Moderate" if score<55 else "Elevated" if score<75 else "High","explanations":why,"method":"Transparent weighted screening heuristic: air 40%, heat 35%, water indicators 25% when available. Not machine learning, diagnosis or official alert."}
+    score=round(sum(v*w for v,w in parts)/sum(w for _,w in parts),1) if parts else None
+    label=("Insufficient data" if score is None else "Low" if score<30 else "Moderate" if score<55 else "Elevated" if score<75 else "High")
+    return {"score":score,"classification":label,"explanations":why,"method":"Transparent weighted screening heuristic: air 40%, heat 35%, water indicators 25% when available. Not machine learning, diagnosis or official alert. Missing indicators are excluded and remaining weights are normalized."}
 
 @app.get("/")
 def home(): return render_template("page.html",page="home",page_title="Environmental intelligence for healthier communities")
@@ -94,6 +123,8 @@ def reading_item(rid):
     db=conn(); row=db.execute("SELECT * FROM readings WHERE id=?",(rid,)).fetchone()
     if request.method=="GET":return (jsonify(dict(row)),200) if row else (jsonify(error="Not found"),404)
     if not row:return jsonify(error="Not found"),404
+    if request.method in ("PUT","DELETE") and not admin_authorized():
+        return jsonify(error="Admin authorization required."),403
     if request.method=="DELETE":db.execute("DELETE FROM readings WHERE id=?",(rid,));db.commit();return jsonify(message="Deleted")
     d=request.get_json(silent=True) or {}; allowed=("aqi","temp","humidity","ph","turbidity","pm25","pm10","notes")
     updates={k:d[k] for k in allowed if k in d}
@@ -101,7 +132,7 @@ def reading_item(rid):
     for k in set(updates)&set(allowed[:-1]):
         try:
             v=float(updates[k]); limit={"aqi":500,"temp":80,"humidity":100,"ph":14,"turbidity":10000,"pm25":2000,"pm10":5000}[k]
-            if not math.isfinite(v) or v<0 or v>limit:raise ValueError()
+            if not math.isfinite(v) or v<0 or v>limit or (k=="ph" and v==0):raise ValueError()
             updates[k]=v
         except (ValueError,TypeError):return jsonify(error=f"Invalid {k}"),400
     updates["notes"]=str(updates["notes"])[:500] if "notes" in updates else row["notes"]
@@ -140,6 +171,7 @@ def reports():
 @app.route("/api/reports/<int:rid>",methods=["PATCH","DELETE"])
 def report_item(rid):
     db=conn()
+    if not admin_authorized():return jsonify(error="Admin authorization required."),403
     if request.method=="DELETE":cur=db.execute("DELETE FROM reports WHERE id=?",(rid,));db.commit();return (jsonify(message="Deleted"),200) if cur.rowcount else (jsonify(error="Not found"),404)
     status=(request.get_json(silent=True) or {}).get("status")
     if status not in ("Received","Under review","Resolved"):return jsonify(error="Invalid status"),400
