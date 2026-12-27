@@ -20,7 +20,7 @@ class EcoGuardTests(unittest.TestCase):
 
     def test_health_and_pages(self):
         self.assertEqual(self.client.get("/api/health").status_code,200)
-        for page in ("","dashboard","india","air","heat","water","risk","map","reports","about"):
+        for page in ("","dashboard","india","india-water","air","heat","water","risk","map","reports","about"):
             self.assertEqual(self.client.get("/"+page).status_code,200)
 
     def test_dashboard_and_analysis(self):
@@ -67,6 +67,10 @@ class EcoGuardTests(unittest.TestCase):
             self.assertIn("freshness",item)
             self.assertIn("source_status",item)
             self.assertIn("screening",item)
+
+    def test_heat_warning_filter_validation(self):
+        response=self.client.get("/api/india/heat-warnings?district="+("x"*81))
+        self.assertEqual(response.status_code,400)
 
     def test_india_feed_requires_server_api_key(self):
         old=os.environ.pop("DATA_GOV_IN_API_KEY",None)
