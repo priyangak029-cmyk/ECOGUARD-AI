@@ -41,7 +41,7 @@ def add_security_headers(response):
         "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com; "
         "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
     return response
-PAGES=("home","dashboard","india","air","heat","water","risk","map","reports","about")
+PAGES=("home","dashboard","india","india-water","air","heat","water","risk","map","reports","about")
 
 def conn():
     if "db" not in g:
@@ -264,6 +264,38 @@ def india_air_quality():
     except (ValueError,KeyError,TypeError):
         return jsonify(error="The official data service returned an unexpected response."),502
 
+# Official IMD district-wise warning feed. Network access may require IMD portal approval.
+_imd_warning_cache={"expires":0,"payload":None}
+
+@app.get("/api/india/heat-warnings")
+def india_heat_warnings():
+    district=request.args.get("district","").strip()
+    if len(district)>80: return jsonify(error="District filter must be 80 characters or fewer."),400
+    now=__import__("time").time()
+    if _imd_warning_cache["payload"] is None or _imd_warning_cache["expires"]<=now:
+        try:
+            req=Request("https://api.imd.gov.in/api/v1/districtwarning",headers={"User-Agent":"ECOGUARD-AI/1.0","Accept":"application/json"})
+            with urlopen(req,timeout=12) as response: raw=__import__("json").loads(response.read().decode("utf-8"))
+            records=raw if isinstance(raw,list) else raw.get("data",raw.get("records",[]))
+            if not isinstance(records,list): raise ValueError("Unexpected IMD response format")
+            normalized=[]
+            for item in records:
+                if not isinstance(item,dict): continue
+                days=[]
+                for n in range(1,6):
+                    codes=[c.strip() for c in str(item.get("Day_"+str(n),"")).split(",") if c.strip()]
+                    labels=[]
+                    for code in codes:
+                        labels.append({"9":"Heat wave","10":"Hot day","11":"Warm night","2":"Heavy rain","4":"Thunderstorm / lightning","5":"Hailstorm","6":"Dust storm","8":"Strong surface winds","16":"Very heavy rain","17":"Extremely heavy rain"}.get(code,"Other / no coded warning"))
+                    days.append({"day":n,"codes":codes,"warnings":labels,"color":item.get("Day"+str(n)+"_Color")})
+                normalized.append({"district":item.get("District"),"date":item.get("Date"),"state_id":item.get("Obj_id"),"days":days})
+            _imd_warning_cache.update({"payload":normalized,"expires":now+600})
+        except HTTPError as exc: return jsonify(error="IMD service returned HTTP "+str(exc.code)+". IMD access may require portal approval or network allow-listing."),502
+        except (URLError,TimeoutError): return jsonify(error="IMD warning service is unreachable from this server. Check IMD API access and network allow-listing."),502
+        except (ValueError,TypeError,KeyError): return jsonify(error="IMD returned an unexpected warning response."),502
+    rows=_imd_warning_cache["payload"]
+    if district: rows=[r for r in rows if district.casefold() in str(r.get("district") or "").casefold()]
+    return jsonify(source="India Meteorological Department",source_url="https://api.imd.gov.in/public/api_reference.html",data_type="Official district-wise weather warnings",retrieved_at=datetime.now(timezone.utc).isoformat(),count=len(rows),records=rows,note="Check issue date and validity with IMD. ECOGUARD AI does not generate these warnings.")
 @app.get("/api/analysis/<kind>")
 def analysis(kind):
     if kind not in ("air","heat","water","risk"):return jsonify(error="Unknown analysis"),404
