@@ -41,24 +41,32 @@ async function indiaData(){
 async function waterExplorer(){
  const f=$("#water-data-form");if(!f)return;
  const head=$("#water-data-head"),body=$("#water-data-body"),msg=$("#water-data-message");
- f.onsubmit=async e=>{
-  e.preventDefault();msg.textContent="Fetching CPCB records from NWDP…";
+ const prev=$("#water-page-prev"),next=$("#water-page-next"),pageLabel=$("#water-page-label");
+ let currentPage=1,totalPages=1;
+ async function loadPage(page){
+  msg.textContent="Fetching CPCB records from NWDP…";
   body.innerHTML='<tr><td colspan="8">Loading official dataset…</td></tr>';
   const values=new FormData(f),type=String(values.get("type")||"physical"),station=String(values.get("station")||"").trim();
-  const params=new URLSearchParams({type});if(station)params.set("station",station);
+  const params=new URLSearchParams({type,page:String(page)});if(station)params.set("station",station);
   try{
    const d=await api("/api/india/water-quality?"+params.toString());
+   currentPage=d.page;totalPages=d.total_pages;
    const fields=(d.fields||[]).slice(0,8);
    $("#water-data-count").textContent=d.total_matching+" records";
    $("#water-data-note").textContent=d.source+" · "+d.data_type+" Retrieved "+date(d.retrieved_at)+". "+d.note;
    head.innerHTML="<tr>"+fields.map(k=>"<th>"+esc(k)+"</th>").join("")+"</tr>";
    body.innerHTML=d.records.length?d.records.map(row=>"<tr>"+fields.map(k=>"<td>"+esc(row[k]||"—")+"</td>").join("")+"</tr>").join(""):"<tr><td colspan='"+Math.max(fields.length,1)+"'>No matching records found.</td></tr>";
-   msg.textContent="Loaded "+d.count+" records from the Tamil Nadu "+d.parameter_group+" dataset.";
+   pageLabel.textContent="Page "+currentPage+" of "+totalPages+" · "+d.count+" shown";
+   prev.disabled=currentPage<=1;next.disabled=currentPage>=totalPages;
+   msg.textContent="Loaded page "+currentPage+" from the Tamil Nadu "+d.parameter_group+" dataset.";
   }catch(err){
    $("#water-data-count").textContent="Unavailable";
    body.innerHTML="<tr><td>"+esc(err.message)+"</td></tr>";
    msg.textContent=err.message;
   }
- };
+ }
+ f.onsubmit=e=>{e.preventDefault();loadPage(1)};
+ prev.onclick=()=>{if(currentPage>1)loadPage(currentPage-1)};
+ next.onclick=()=>{if(currentPage<totalPages)loadPage(currentPage+1)};
 }
 if(page==="india-water")waterExplorer();if(page==="india")indiaData();if(page==="heat")heatWarnings();if(page==="dashboard"){dashboard().catch(e=>$("#data-notice").textContent=e.message);setupReading().catch(e=>$("#reading-message").textContent=e.message)}if(["air","heat","water","risk"].includes(page))analysis().catch(e=>$("#analysis-explanation").textContent=e.message);if(page==="reports")setupReports().catch(e=>$("#reports-container").textContent=e.message);if(page==="map"&&window.L)map().catch(e=>$("#map-list").textContent=e.message)})();
