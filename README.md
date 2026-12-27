@@ -11,6 +11,7 @@ A full-stack environmental-awareness prototype that brings air-quality, heat and
 - Dashboard metrics and Chart.js historical trends.
 - Leaflet map with illustrative Chennai monitoring locations.
 - Explainable combined screening score with explicit handling of missing indicators.
+- Environmental intelligence endpoint (`/api/insights`) showing per-location data coverage, missing indicators, source-label caveats and reading freshness.
 - Security headers, secure cookie defaults, production secret validation and automated tests.
 - Render Blueprint and GitHub Actions test workflow.
 
@@ -47,6 +48,7 @@ Public reading creation and community report submission remain open for the prot
 | GET, POST | /api/readings | List/create readings |
 | GET, PUT, DELETE | /api/readings/{id} | Read/update/delete reading (admin key for writes) |
 | GET | /api/dashboard | Metrics and trend history |
+| GET | /api/insights | Per-location data provenance, completeness and freshness summary |
 | GET | /api/analysis/{air,heat,water,risk} | Indicator analysis |
 | GET, POST | /api/reports | List/create reports |
 | PATCH, DELETE | /api/reports/{id} | Update/delete report (admin key required) |
@@ -69,7 +71,7 @@ curl -X DELETE http://127.0.0.1:5000/api/readings/1 \
 ```bash
 python -m unittest discover -s tests -v
 ```
-The tests cover page/API availability, reading/report validation, admin authorization and security headers. Browser interactions and external CDN/map availability still need a manual smoke test.
+The tests cover page/API availability, reading/report validation, admin authorization, security headers, and the environmental insights endpoint. Browser interactions and external CDN/map availability still need a manual smoke test.
 
 ## Deploy on Render
 Connect the repository to Render and create a Blueprint from `render.yaml`. Confirm the service has a persistent disk and configure `APP_ENV=production`, a strong unique `SECRET_KEY`, and a strong private `ADMIN_API_KEY` in the Render environment settings. The blueprint starts Gunicorn; Flask's development server is only for local use. For multi-instance production workloads, migrate to managed PostgreSQL and add authentication, rate limiting, monitoring and moderation.
@@ -83,4 +85,4 @@ Connect the repository to Render and create a Blueprint from `render.yaml`. Conf
 - `render.yaml` — Render deployment blueprint
 
 ## 60-second hackathon pitch
-ECOGUARD AI is a community-focused environmental information platform. It organizes air, heat and basic water indicators in one accessible dashboard, shows trends on a map, and lets residents submit local observations. Its combined screening score is explainable and transparent about missing data. The prototype deliberately distinguishes illustrative records from measured data and avoids presenting a simple formula as machine learning. The next development stage is integrating verified environmental data providers and evaluating an ML model on a suitable real dataset.
+ECOGUARD AI is a community-focused environmental information platform. It organizes air, heat and basic water indicators in one accessible dashboard, shows trends on a map, and lets residents submit local observations. Its combined screening score is explainable and transparent about missing data. The prototype deliberately distinguishes illustrative records from measured data and avoids presenting a simple formula as machine learning. The current intelligence layer also reports how complete and recent each location’s stored data is, while clearly distinguishing demo, community-submitted and user-labelled measured records. These source labels are not independently verified. The next development stage is integrating documented environmental data providers and evaluating an ML model on a suitable real dataset.
