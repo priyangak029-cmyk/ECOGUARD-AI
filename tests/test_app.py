@@ -134,6 +134,9 @@ class EcoGuardTests(unittest.TestCase):
         self.assertEqual(data["records"][0]["Station Name"],"Adyar")
         self.assertIn("not live sensor",data["data_type"])
         self.assertIn("drinking-water safety",data["note"])
+        self.assertEqual(data["page"],1)
+        self.assertEqual(data["page_size"],100)
+        self.assertEqual(self.client.get("/api/india/water-quality?type=physical&page=0").status_code,400)
 
     def test_nwdp_water_rejects_invalid_parameter_group(self):
         response=self.client.get("/api/india/water-quality?type=unknown")
