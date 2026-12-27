@@ -4,7 +4,7 @@
 A full-stack environmental-awareness prototype that brings air-quality, heat and basic water indicators into one community-facing dashboard.
 
 ## What it does
-- Ten responsive pages: Home, Dashboard, Air, Heat, Water, Combined Risk, Map, Community Reports and About.
+- Eleven responsive pages: Home, Dashboard, Air, Heat, Water, Combined Risk, Map, Community Reports and About.
 - Flask JSON API with input validation and SQLite persistence.
 - Environmental reading creation and history; admin-key-protected update/delete operations.
 - Community report submission; admin-key-protected status changes and deletion.
@@ -13,6 +13,8 @@ A full-stack environmental-awareness prototype that brings air-quality, heat and
 - Explainable combined screening score with explicit handling of missing indicators.
 - Environmental intelligence endpoint (`/api/insights`) showing per-location data coverage, missing indicators, source-label caveats and reading freshness.
 - India-wide CPCB station pollutant feed via the official data.gov.in API, with optional state and city filters and server-side API-key handling.
+- IMD district-warning integration for India-wide weather and heat warnings, with district filtering, caching and explicit errors when IMD access is unavailable.
+- India-wide CPCB surface-water dataset catalogue covering physical, chemical and biological parameters through the National Water Data Portal.
 - Security headers, secure cookie defaults, production secret validation and automated tests.
 - Render Blueprint and GitHub Actions test workflow.
 
@@ -34,6 +36,7 @@ python app.py
 Open http://127.0.0.1:5000. The database is created automatically at `instance/ecoguard.db`.
 
 ## Configuration
+- IMD district-warning access: the endpoint attempts the documented IMD service and reports a clear error if the host cannot access it; IMD portal registration or network allow-listing may be required.
 - `DATA_GOV_IN_API_KEY`: optional key for the India-wide CPCB real-time air-quality dataset on data.gov.in. Register for an API key through the official Open Government Data platform and set it as a server environment variable; never put it in frontend JavaScript or commit it. Without the key, the India page explains that the feed is not configured.
 - `SECRET_KEY`: required when `APP_ENV=production`; never commit it.
 - `ADMIN_API_KEY`: required for reading updates/deletes and report status updates/deletes. Send it in the `X-Admin-Key` request header. Keep it private.
@@ -52,6 +55,9 @@ Public reading creation and community report submission remain open for the prot
 | GET | /api/dashboard | Metrics and trend history |
 | GET | /api/insights | Per-location data provenance, completeness and freshness summary |
 | GET | /api/india/air-quality | India-wide CPCB station pollutant records; optional `state` and `city` filters; requires `DATA_GOV_IN_API_KEY` |
+| GET | /api/india/heat-warnings | IMD district-wise warnings; optional `district` filter; IMD network access may require allow-listing |
+
+Water dataset catalogues are linked on `/india-water`; CPCB/NWDP datasets are periodic manual records, not a live sensor API.
 | GET | /api/analysis/{air,heat,water,risk} | Indicator analysis |
 | GET, POST | /api/reports | List/create reports |
 | PATCH, DELETE | /api/reports/{id} | Update/delete report (admin key required) |
@@ -88,4 +94,4 @@ Connect the repository to Render and create a Blueprint from `render.yaml`. Conf
 - `render.yaml` — Render deployment blueprint
 
 ## 60-second hackathon pitch
-ECOGUARD AI is a community-focused environmental information platform. It organizes air, heat and basic water indicators in one accessible dashboard, shows trends on a map, and lets residents submit local observations. Its combined screening score is explainable and transparent about missing data. The prototype deliberately distinguishes illustrative records from measured data and avoids presenting a simple formula as machine learning. The current intelligence layer also reports how complete and recent each location’s stored data is, while clearly distinguishing demo, community-submitted and user-labelled measured records. These source labels are not independently verified. The next development stage is integrating documented environmental data providers and evaluating an ML model on a suitable real dataset.
+ECOGUARD AI is a community-focused environmental information platform. It organizes air, heat and basic water indicators in one accessible dashboard, shows trends on a map, and lets residents submit local observations. Its combined screening score is explainable and transparent about missing data. The prototype deliberately distinguishes illustrative records from measured data and avoids presenting a simple formula as machine learning. The current intelligence layer also reports how complete and recent each location’s stored data is, while clearly distinguishing demo, community-submitted and user-labelled measured records. These source labels are not independently verified. The current data-source integrations include CPCB air records, IMD district warnings when service access is available, and CPCB/NWDP water dataset discovery. A future stage is automated water-data ingestion and evaluation of an ML model on a suitable real dataset.
