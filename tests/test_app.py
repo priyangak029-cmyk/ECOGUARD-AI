@@ -68,6 +68,15 @@ class EcoGuardTests(unittest.TestCase):
             self.assertIn("source_status",item)
             self.assertIn("screening",item)
 
+    def test_india_feed_requires_server_api_key(self):
+        old=os.environ.pop("DATA_GOV_IN_API_KEY",None)
+        try:
+            response=self.client.get("/api/india/air-quality")
+            self.assertEqual(response.status_code,503)
+            self.assertIn("DATA_GOV_IN_API_KEY",response.get_json()["error"])
+        finally:
+            if old is not None: os.environ["DATA_GOV_IN_API_KEY"]=old
+
     def test_report_crud(self):
         bad=self.client.post("/api/reports",json={"category":"Air pollution","location":"A","description":"short"})
         self.assertEqual(bad.status_code,400)
