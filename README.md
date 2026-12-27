@@ -9,9 +9,10 @@ A full-stack environmental-awareness prototype that brings air-quality, heat and
 - Environmental reading creation and history; admin-key-protected update/delete operations.
 - Community report submission; admin-key-protected status changes and deletion.
 - Dashboard metrics and Chart.js historical trends.
-- Leaflet map with illustrative Chennai monitoring locations.
+- Leaflet map with illustrative demo monitoring locations; the separate India page queries CPCB station data across participating Indian locations.
 - Explainable combined screening score with explicit handling of missing indicators.
 - Environmental intelligence endpoint (`/api/insights`) showing per-location data coverage, missing indicators, source-label caveats and reading freshness.
+- India-wide CPCB station pollutant feed via the official data.gov.in API, with optional state and city filters and server-side API-key handling.
 - Security headers, secure cookie defaults, production secret validation and automated tests.
 - Render Blueprint and GitHub Actions test workflow.
 
@@ -33,6 +34,7 @@ python app.py
 Open http://127.0.0.1:5000. The database is created automatically at `instance/ecoguard.db`.
 
 ## Configuration
+- `DATA_GOV_IN_API_KEY`: optional key for the India-wide CPCB real-time air-quality dataset on data.gov.in. Register for an API key through the official Open Government Data platform and set it as a server environment variable; never put it in frontend JavaScript or commit it. Without the key, the India page explains that the feed is not configured.
 - `SECRET_KEY`: required when `APP_ENV=production`; never commit it.
 - `ADMIN_API_KEY`: required for reading updates/deletes and report status updates/deletes. Send it in the `X-Admin-Key` request header. Keep it private.
 - `DATABASE_PATH`: optional database path; Render Blueprint uses its persistent disk.
@@ -49,6 +51,7 @@ Public reading creation and community report submission remain open for the prot
 | GET, PUT, DELETE | /api/readings/{id} | Read/update/delete reading (admin key for writes) |
 | GET | /api/dashboard | Metrics and trend history |
 | GET | /api/insights | Per-location data provenance, completeness and freshness summary |
+| GET | /api/india/air-quality | India-wide CPCB station pollutant records; optional `state` and `city` filters; requires `DATA_GOV_IN_API_KEY` |
 | GET | /api/analysis/{air,heat,water,risk} | Indicator analysis |
 | GET, POST | /api/reports | List/create reports |
 | PATCH, DELETE | /api/reports/{id} | Update/delete report (admin key required) |
