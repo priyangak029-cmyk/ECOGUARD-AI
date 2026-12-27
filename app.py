@@ -352,13 +352,23 @@ def india_water_quality():
     if station:
         needle=_water_key(station)
         rows=[r for r in rows if any(needle in _water_key(v) for k,v in r.items() if any(t in _water_key(k) for t in ("station","location","river","site","district","place")))]
-    result_rows=rows[:500]
+    total_matching=len(rows)
+    page=request.args.get("page",1,type=int)
+    if page is None or page<1 or page>10000:
+        return jsonify(error="Page must be between 1 and 10000."),400
+    page_size=100
+    total_pages=max(1,(total_matching+page_size-1)//page_size)
+    if page>total_pages:
+        return jsonify(error="Requested page is outside the available results.",page=page,total_pages=total_pages),404
+    start=(page-1)*page_size
+    result_rows=rows[start:start+page_size]
     return jsonify(
         source="Central Pollution Control Board via National Water Data Portal",
         source_url="https://nwdp.nwic.gov.in/en/dataset/surface-water-quality-manual-"+kind+"-parameters-cpcb",
         data_type="Historical manual surface-water monitoring dataset (2021-2025); not live sensor data.",
         state="Tamil Nadu",parameter_group=kind,
-        fields=cached["fields"],count=len(result_rows),total_matching=len(rows),
+        fields=cached["fields"],count=len(result_rows),total_matching=total_matching,
+        page=page,page_size=page_size,total_pages=total_pages,
         records=result_rows,retrieved_at=datetime.now(timezone.utc).isoformat(),
         note="Values are published by CPCB/NWDP and reproduced without independent validation by ECOGUARD AI. Sampling frequency differs by parameter group. These records do not certify drinking-water safety."
     )
