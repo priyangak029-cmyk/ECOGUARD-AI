@@ -6,6 +6,21 @@ async function reports(){const data=await api("/api/reports"),box=$("#reports-co
 async function setupReports(){const f=$("#report-form");if(!f)return;await reports();$("#refresh-reports").onclick=reports;f.onsubmit=async e=>{e.preventDefault();const msg=$("#report-message");try{await api("/api/reports",{method:"POST",body:JSON.stringify(Object.fromEntries(new FormData(f)))});msg.textContent="Report submitted.";f.reset();reports()}catch(err){msg.textContent=err.message}}}
 async function map(){const m=L.map("eco-map").setView([13.02,80.19],10);L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(m);const locs=await api("/api/locations"),rs=await api("/api/readings");$("#map-list").innerHTML="";locs.forEach(l=>{const latest=rs.find(r=>r.location_id===l.id);if(l.lat!=null&&l.lon!=null)L.marker([l.lat,l.lon]).addTo(m).bindPopup("<b>"+esc(l.name)+"</b><br>Illustrative demo location");const el=document.createElement("div");el.className="map-item";el.innerHTML="<b>"+esc(l.name)+"</b><span>Illustrative monitoring location</span>AQI "+(latest?fmt(latest.aqi):"—");$("#map-list").append(el)})}
 
+async function heatWarnings(){
+ const f=$("#heat-warning-form");if(!f)return;
+ const box=$("#heat-warning-results"),msg=$("#heat-warning-message");
+ f.onsubmit=async e=>{
+  e.preventDefault();msg.textContent="Loading official IMD district warnings…";box.innerHTML="<p>Loading…</p>";
+  const district=String(new FormData(f).get("district")||"").trim();
+  try{
+   const d=await api("/api/india/heat-warnings"+(district?"?district="+encodeURIComponent(district):""));
+   $("#heat-warning-count").textContent=d.count+" districts";
+   $("#heat-warning-note").textContent=d.source+" · "+d.data_type+" Retrieved "+date(d.retrieved_at)+". "+d.note;
+   box.innerHTML=d.records.length?d.records.map(r=>'<article class="panel"><span class="eyebrow">'+esc(r.date||"Issue date unavailable")+'</span><h3>'+esc(r.district||"District")+'</h3><p>'+r.days.map(day=>'<b>Day '+day.day+':</b> '+esc(day.warnings.join(", ")||"No coded warning")).join("<br>")+'</p></article>').join(""):"<p>No matching district warnings were returned by IMD.</p>";
+   msg.textContent="Loaded official IMD warning records.";
+  }catch(err){$("#heat-warning-count").textContent="Unavailable";box.innerHTML='<article class="panel">'+esc(err.message)+'</article>';msg.textContent=err.message}
+ };
+}
 async function indiaData(){
  const f=$("#india-filter-form");if(!f)return;
  const body=$("#india-readings-body"),msg=$("#india-message");
@@ -23,4 +38,4 @@ async function indiaData(){
   }catch(err){$("#india-count").textContent="Unavailable";body.innerHTML='<tr><td colspan="6">'+esc(err.message)+'</td></tr>';msg.textContent=err.message}
  };
 }
-if(page==="india")indiaData();if(page==="dashboard"){dashboard().catch(e=>$("#data-notice").textContent=e.message);setupReading().catch(e=>$("#reading-message").textContent=e.message)}if(["air","heat","water","risk"].includes(page))analysis().catch(e=>$("#analysis-explanation").textContent=e.message);if(page==="reports")setupReports().catch(e=>$("#reports-container").textContent=e.message);if(page==="map"&&window.L)map().catch(e=>$("#map-list").textContent=e.message)})();
+if(page==="india")indiaData();if(page==="heat")heatWarnings();if(page==="dashboard"){dashboard().catch(e=>$("#data-notice").textContent=e.message);setupReading().catch(e=>$("#reading-message").textContent=e.message)}if(["air","heat","water","risk"].includes(page))analysis().catch(e=>$("#analysis-explanation").textContent=e.message);if(page==="reports")setupReports().catch(e=>$("#reports-container").textContent=e.message);if(page==="map"&&window.L)map().catch(e=>$("#map-list").textContent=e.message)})();
