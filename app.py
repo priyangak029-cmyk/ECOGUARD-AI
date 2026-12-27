@@ -1,4 +1,4 @@
-import os, sqlite3, math, secrets, hmac
+import os, sqlite3, math, secrets, hmac, csv, io
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from flask import Flask, g, jsonify, request, render_template
@@ -298,6 +298,71 @@ def india_heat_warnings():
     rows=_imd_warning_cache["payload"]
     if district: rows=[r for r in rows if district.casefold() in str(r.get("district") or "").casefold()]
     return jsonify(source="India Meteorological Department",source_url="https://api.imd.gov.in/public/api_reference.html",data_type="Official district-wise weather warnings",retrieved_at=datetime.now(timezone.utc).isoformat(),count=len(rows),records=rows,note="Check issue date and validity with IMD. ECOGUARD AI does not generate these warnings.")
+
+# CPCB surface-water CSV resources published by NWDP for Tamil Nadu (2021-2025).
+# These are periodic manual observations, not live sensor readings.
+NWDP_WATER_RESOURCES={
+    "physical":"https://nwdp.nwic.gov.in/dataset/c547abaa-fbdc-4f46-b152-dc023be0c75c/resource/d44ae053-9b0f-420b-8851-f9ad67f1b0b5/download/swq_physical_parameter_manual_cpcb_tn_2021_2025.csv",
+    "chemical":"https://nwdp.nwic.gov.in/dataset/d54d7702-d21f-408f-8dc0-2665bde47201/resource/acc41e2e-3da2-43d2-8e6a-0081cc64392a/download/swq_chemical_parameter_manual_cpcb_tn_2021_2025.csv",
+    "biological":"https://nwdp.nwic.gov.in/dataset/e97bcc1b-895e-4eb9-a826-09d52f7b5ca0/resource/38d272b1-9f88-41d7-ac60-843bf0b447aa/download/swq_biological_parameter_manual_cpcb_tn_2021_2025.csv"
+}
+_nwdp_water_cache={}
+
+def _water_key(value):
+    return "".join(ch.lower() for ch in str(value or "") if ch.isalnum())
+
+@app.get("/api/india/water-quality")
+def india_water_quality():
+    kind=request.args.get("type","physical").strip().lower()
+    station=request.args.get("station","").strip()
+    if kind not in NWDP_WATER_RESOURCES:
+        return jsonify(error="Choose physical, chemical or biological parameters."),400
+    if len(station)>100:
+        return jsonify(error="Station filter must be 100 characters or fewer."),400
+    now=__import__("time").time()
+    cached=_nwdp_water_cache.get(kind)
+    if not cached or cached["expires"]<=now:
+        try:
+            req=Request(NWDP_WATER_RESOURCES[kind],headers={"User-Agent":"ECOGUARD-AI/1.0","Accept":"text/csv,*/*"})
+            with urlopen(req,timeout=20) as response:
+                raw=response.read(8_000_001)
+            if len(raw)>8_000_000:
+                return jsonify(error="The NWDP dataset is larger than the current safe download limit. Use the official portal download."),502
+            decoded=raw.decode("utf-8-sig")
+            reader=csv.DictReader(io.StringIO(decoded))
+            if not reader.fieldnames:
+                raise ValueError("Missing CSV headers")
+            rows=[]
+            for row in reader:
+                clean={str(k or "").strip():str(v or "").strip() for k,v in row.items() if k is not None}
+                if any(clean.values()):
+                    rows.append(clean)
+                if len(rows)>=10000: break
+            if not rows:
+                raise ValueError("No dataset records")
+            cached={"rows":rows,"fields":reader.fieldnames,"expires":now+900}
+            _nwdp_water_cache[kind]=cached
+        except HTTPError as exc:
+            return jsonify(error="NWDP returned HTTP "+str(exc.code)+". Open the official dataset page to check availability."),502
+        except (URLError,TimeoutError):
+            return jsonify(error="NWDP is temporarily unreachable from this server. The official download links remain available."),502
+        except (UnicodeDecodeError,csv.Error,ValueError):
+            return jsonify(error="NWDP returned an unexpected CSV format. Use the official portal download."),502
+    rows=cached["rows"]
+    if station:
+        needle=_water_key(station)
+        rows=[r for r in rows if any(needle in _water_key(v) for k,v in r.items() if any(t in _water_key(k) for t in ("station","location","river","site","district","place")))]
+    result_rows=rows[:500]
+    return jsonify(
+        source="Central Pollution Control Board via National Water Data Portal",
+        source_url="https://nwdp.nwic.gov.in/en/dataset/surface-water-quality-manual-"+kind+"-parameters-cpcb",
+        data_type="Historical manual surface-water monitoring dataset (2021-2025); not live sensor data.",
+        state="Tamil Nadu",parameter_group=kind,
+        fields=cached["fields"],count=len(result_rows),total_matching=len(rows),
+        records=result_rows,retrieved_at=datetime.now(timezone.utc).isoformat(),
+        note="Values are published by CPCB/NWDP and reproduced without independent validation by ECOGUARD AI. Sampling frequency differs by parameter group. These records do not certify drinking-water safety."
+    )
+
 @app.get("/api/analysis/<kind>")
 def analysis(kind):
     if kind not in ("air","heat","water","risk"):return jsonify(error="Unknown analysis"),404
