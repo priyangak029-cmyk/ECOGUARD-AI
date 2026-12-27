@@ -230,6 +230,8 @@ def india_air_quality():
         req=Request(url,headers={"User-Agent":"ECOGUARD-AI/1.0","Accept":"application/json"})
         with urlopen(req,timeout=12) as response:
             payload=__import__("json").loads(response.read().decode("utf-8"))
+        if not isinstance(payload,dict):
+            raise ValueError("Unexpected data.gov.in response format")
         records=payload.get("records",[])
         if not isinstance(records,list): raise ValueError("Unexpected records format")
         normalized=[]
