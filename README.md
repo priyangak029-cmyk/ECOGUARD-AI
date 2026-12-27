@@ -56,9 +56,9 @@ Public reading creation and community report submission remain open for the prot
 | GET | /api/insights | Per-location data provenance, completeness and freshness summary |
 | GET | /api/india/air-quality | India-wide CPCB station pollutant records; optional `state` and `city` filters; requires `DATA_GOV_IN_API_KEY` |
 | GET | /api/india/heat-warnings | IMD district-wise warnings; optional `district` filter; IMD network access may require allow-listing |
+| GET | /api/analysis/{air,heat,water,risk} | Indicator analysis |
 
 Water dataset catalogues are linked on `/india-water`; CPCB/NWDP datasets are periodic manual records, not a live sensor API.
-| GET | /api/analysis/{air,heat,water,risk} | Indicator analysis |
 | GET, POST | /api/reports | List/create reports |
 | PATCH, DELETE | /api/reports/{id} | Update/delete report (admin key required) |
 
