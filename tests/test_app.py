@@ -8,6 +8,7 @@ class EcoGuardTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp=tempfile.TemporaryDirectory()
         os.environ["DATABASE_PATH"]=str(Path(cls.tmp.name)/"test.db")
+        os.environ["ADMIN_API_KEY"]="test-admin-key"
         import app as module
         cls.app=module.app
         cls.app.config["TESTING"]=True
@@ -37,9 +38,21 @@ class EcoGuardTests(unittest.TestCase):
         self.assertEqual(created.status_code,201)
         rid=created.get_json()["id"]
         self.assertEqual(self.client.get(f"/api/readings/{rid}").status_code,200)
-        self.assertEqual(self.client.put(f"/api/readings/{rid}",json={"aqi":70}).status_code,200)
-        self.assertEqual(self.client.delete(f"/api/readings/{rid}").status_code,200)
+        self.assertEqual(self.client.put(f"/api/readings/{rid}",json={"aqi":70},headers={"X-Admin-Key":"test-admin-key"}).status_code,200)
+        self.assertEqual(self.client.delete(f"/api/readings/{rid}",headers={"X-Admin-Key":"test-admin-key"}).status_code,200)
         self.assertEqual(self.client.get(f"/api/readings/{rid}").status_code,404)
+
+    def test_admin_mutations_require_key(self):
+        loc=self.client.get("/api/locations").get_json()[0]
+        created=self.client.post("/api/readings",json={"location_id":loc["id"],"source":"demo","aqi":45})
+        rid=created.get_json()["id"]
+        self.assertEqual(self.client.delete(f"/api/readings/{rid}").status_code,403)
+        self.assertEqual(self.client.delete(f"/api/readings/{rid}",headers={"X-Admin-Key":"test-admin-key"}).status_code,200)
+
+    def test_security_headers(self):
+        response=self.client.get("/api/health")
+        self.assertEqual(response.headers.get("X-Content-Type-Options"),"nosniff")
+        self.assertEqual(response.headers.get("X-Frame-Options"),"DENY")
 
     def test_report_crud(self):
         bad=self.client.post("/api/reports",json={"category":"Air pollution","location":"A","description":"short"})
@@ -47,8 +60,8 @@ class EcoGuardTests(unittest.TestCase):
         created=self.client.post("/api/reports",json={"category":"Air pollution","location":"Adyar","description":"Smoke observed near the road junction."})
         self.assertEqual(created.status_code,201)
         rid=created.get_json()["id"]
-        self.assertEqual(self.client.patch(f"/api/reports/{rid}",json={"status":"Under review"}).status_code,200)
-        self.assertEqual(self.client.delete(f"/api/reports/{rid}").status_code,200)
+        self.assertEqual(self.client.patch(f"/api/reports/{rid}",json={"status":"Under review"},headers={"X-Admin-Key":"test-admin-key"}).status_code,200)
+        self.assertEqual(self.client.delete(f"/api/reports/{rid}",headers={"X-Admin-Key":"test-admin-key"}).status_code,200)
 
 if __name__=="__main__":
     unittest.main()
