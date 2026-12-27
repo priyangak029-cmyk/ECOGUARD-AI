@@ -41,7 +41,7 @@ def add_security_headers(response):
         "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com; "
         "connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
     return response
-PAGES=("home","dashboard","air","heat","water","risk","map","reports","about")
+PAGES=("home","dashboard","india","air","heat","water","risk","map","reports","about")
 
 def conn():
     if "db" not in g:
