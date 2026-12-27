@@ -120,6 +120,25 @@ class EcoGuardTests(unittest.TestCase):
         self.assertEqual(data["records"][0]["days"][0]["warnings"],["Heat wave","Hot day"])
         self.assertEqual(self.client.get("/api/india/heat-warnings?district=Delhi").get_json()["count"],0)
 
+    def test_nwdp_water_dataset_is_filtered_and_labelled(self):
+        import app as module
+        module._nwdp_water_cache.pop("physical",None)
+        csv_data=b"Station Name,Date,Turbidity\nAdyar,2024-05-01,2.1\nCooum,2024-06-01,8.4\n"
+        with patch("app.urlopen") as mocked:
+            mocked.return_value.__enter__.return_value.read.return_value=csv_data
+            response=self.client.get("/api/india/water-quality?type=physical&station=adyar")
+        self.assertEqual(response.status_code,200)
+        data=response.get_json()
+        self.assertEqual(data["state"],"Tamil Nadu")
+        self.assertEqual(data["count"],1)
+        self.assertEqual(data["records"][0]["Station Name"],"Adyar")
+        self.assertIn("not live sensor",data["data_type"])
+        self.assertIn("drinking-water safety",data["note"])
+
+    def test_nwdp_water_rejects_invalid_parameter_group(self):
+        response=self.client.get("/api/india/water-quality?type=unknown")
+        self.assertEqual(response.status_code,400)
+
     def test_report_crud(self):
         bad=self.client.post("/api/reports",json={"category":"Air pollution","location":"A","description":"short"})
         self.assertEqual(bad.status_code,400)
