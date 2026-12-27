@@ -54,6 +54,20 @@ class EcoGuardTests(unittest.TestCase):
         self.assertEqual(response.headers.get("X-Content-Type-Options"),"nosniff")
         self.assertEqual(response.headers.get("X-Frame-Options"),"DENY")
 
+    def test_environmental_insights_include_provenance_and_freshness(self):
+        response=self.client.get("/api/insights")
+        self.assertEqual(response.status_code,200)
+        data=response.get_json()
+        self.assertEqual(data["totals"]["locations"],3)
+        self.assertEqual(data["totals"]["locations_with_readings"],3)
+        self.assertGreaterEqual(data["totals"]["demo_locations"],1)
+        self.assertIn("not independently verified",data["note"])
+        for item in data["locations"]:
+            self.assertIn("data_completeness",item)
+            self.assertIn("freshness",item)
+            self.assertIn("source_status",item)
+            self.assertIn("screening",item)
+
     def test_report_crud(self):
         bad=self.client.post("/api/reports",json={"category":"Air pollution","location":"A","description":"short"})
         self.assertEqual(bad.status_code,400)
