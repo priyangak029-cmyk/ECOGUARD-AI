@@ -1,6 +1,8 @@
 import os
 import tempfile
 import unittest
+import json
+from unittest.mock import patch
 from pathlib import Path
 
 class EcoGuardTests(unittest.TestCase):
@@ -80,6 +82,43 @@ class EcoGuardTests(unittest.TestCase):
             self.assertIn("DATA_GOV_IN_API_KEY",response.get_json()["error"])
         finally:
             if old is not None: os.environ["DATA_GOV_IN_API_KEY"]=old
+
+    def test_india_air_feed_normalizes_official_records(self):
+        import app as module
+        payload={"total":1,"records":[{"state":"Tamil Nadu","city":"Chennai","station":"Test Station","last_update":"27-12-2026 08:00","pollutant_id":"PM2.5","pollutant_min":"10","pollutant_max":"30","pollutant_avg":"20"}]}
+        module._india_aqi_cache.update({"key":None,"expires":0,"payload":None})
+        with patch.dict(os.environ,{"DATA_GOV_IN_API_KEY":"test-key"}):
+            with patch("app.urlopen") as mocked:
+                mocked.return_value.__enter__.return_value.read.return_value=json.dumps(payload).encode()
+                response=self.client.get("/api/india/air-quality?state=Tamil%20Nadu")
+        self.assertEqual(response.status_code,200)
+        data=response.get_json()
+        self.assertEqual(data["count"],1)
+        self.assertEqual(data["records"][0]["average"],"20")
+        self.assertIn("not independently validated",data["note"])
+
+    def test_india_air_feed_rejects_unexpected_json_shape(self):
+        import app as module
+        module._india_aqi_cache.update({"key":None,"expires":0,"payload":None})
+        with patch.dict(os.environ,{"DATA_GOV_IN_API_KEY":"test-key"}):
+            with patch("app.urlopen") as mocked:
+                mocked.return_value.__enter__.return_value.read.return_value=b'["unexpected"]'
+                response=self.client.get("/api/india/air-quality")
+        self.assertEqual(response.status_code,502)
+        self.assertIn("unexpected response",response.get_json()["error"])
+
+    def test_imd_heat_warnings_normalize_and_filter_districts(self):
+        import app as module
+        module._imd_warning_cache.update({"expires":0,"payload":None})
+        payload=[{"District":"Chennai","Date":"27-12-2026","Day_1":"9,10","Day_2":"","Day_3":"","Day_4":"","Day_5":"","Day1_Color":"Red"}]
+        with patch("app.urlopen") as mocked:
+            mocked.return_value.__enter__.return_value.read.return_value=json.dumps(payload).encode()
+            response=self.client.get("/api/india/heat-warnings?district=chen")
+        self.assertEqual(response.status_code,200)
+        data=response.get_json()
+        self.assertEqual(data["count"],1)
+        self.assertEqual(data["records"][0]["days"][0]["warnings"],["Heat wave","Hot day"])
+        self.assertEqual(self.client.get("/api/india/heat-warnings?district=Delhi").get_json()["count"],0)
 
     def test_report_crud(self):
         bad=self.client.post("/api/reports",json={"category":"Air pollution","location":"A","description":"short"})
